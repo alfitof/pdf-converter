@@ -1,26 +1,274 @@
 @import "tailwindcss";
 
+/* @import url("https://fonts.googleapis.com/css2?family=Gochi+Hand&family=Nunito:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap"); */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #fffdf8;
+  --paper2: #fdf6ec;
+  --paper3: #f7ede0;
+  --ink: #2c1a0e;
+  --ink-soft: #6b4f3a;
+  --ink-mute: #b89880;
+  --border: #e8d5c0;
+  --border2: #d4baa0;
+  --stamp-r: #e85d75;
+  --stamp-y: #d4a017;
+  --stamp-p: #7b5ea7;
+  --stamp-o: #e07040;
+  --stamp-g: #5a9e7a;
+  --stamp-pk: #d65c8a;
+  --display: "Gochi Hand", cursive;
+  --body: "Nunito", sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--body);
+  background-color: var(--paper);
+  color: var(--ink);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Ruled paper lines */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    transparent,
+    transparent 27px,
+    #e8d5c038 27px,
+    #e8d5c038 28px
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Card ── */
+.card {
+  background: white;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  box-shadow:
+    3px 4px 0 var(--border2),
+    0 1px 8px rgba(44, 26, 14, 0.05);
+  position: relative;
+}
+
+/* ── Stamp button ── */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  font-family: var(--display);
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+  border: 2px solid currentColor;
+  position: relative;
+}
+.stamp:hover {
+  transform: rotate(-1deg) scale(1.03);
+}
+.stamp:active {
+  transform: scale(0.95) translateY(2px);
+  box-shadow: none !important;
+}
+
+/* ── Sticker badge ── */
+.sticker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.5px solid currentColor;
+  font-family: var(--display);
+  white-space: nowrap;
+}
+
+/* ── Dropzone ── */
+.dropzone-area {
+  border: 2.5px dashed var(--border2);
+  border-radius: 16px;
+  transition: all 0.2s ease;
+  background: white;
+}
+.dropzone-area.drag-over {
+  border-color: var(--stamp-g);
+  background: #e8f7ef55;
+  transform: scale(1.01);
+}
+
+/* ── Progress ink bar ── */
+.ink-bar {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.3s ease;
+  position: relative;
+  overflow: hidden;
+}
+.ink-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.28),
+    transparent
+  );
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--paper2);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border2);
+  border-radius: 3px;
+}
+::selection {
+  background: #fde8ec;
+  color: var(--stamp-r);
+}
+
+/* ── Animations ── */
+@keyframes float-gentle {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1deg);
+  }
+}
+@keyframes slide-up {
+  from {
+    transform: translateY(18px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@keyframes pop-stamp {
+  0% {
+    transform: scale(0.5) rotate(-10deg);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.08) rotate(2deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+@keyframes shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-4deg);
+  }
+  40% {
+    transform: rotate(4deg);
+  }
+  60% {
+    transform: rotate(-2deg);
+  }
+  80% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes bounce-stamp {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-8px);
+  }
+  65% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes spin-pencil {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes draw-line {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+  to {
+    width: 72px;
+    opacity: 1;
+  }
+}
+@keyframes tag-pop {
+  0% {
+    transform: scale(0.7) rotate(-6deg);
+    opacity: 0;
+  }
+  80% {
+    transform: scale(1.05) rotate(1deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.float-gentle {
+  animation: float-gentle 4s ease-in-out infinite;
+}
+.slide-up {
+  animation: slide-up 0.38s ease forwards;
+  opacity: 0;
+}
+.pop-stamp {
+  animation: pop-stamp 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+.shake {
+  animation: shake 0.45s ease;
+}
+.bounce-stamp {
+  animation: bounce-stamp 2.4s ease-in-out infinite;
+}
+.spin-pencil {
+  animation: spin-pencil 2s linear infinite;
 }

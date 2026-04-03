@@ -38,7 +38,7 @@ export interface ConversionMode {
   tag: string;
 }
 
-export const APP_NAME = "Kertasin";
+export const APP_NAME = "PDF Converter";
 
 export const MODES: ConversionMode[] = [
   {

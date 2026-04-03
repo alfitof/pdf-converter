@@ -59,8 +59,8 @@ export default function Footer() {
           }}
         >
           Dibuat dengan <span style={{ color: "var(--stamp-r)" }}>♥</span> oleh{" "}
-          <strong style={{ color: "var(--stamp-r)" }}>FileFunnel</strong> · File
-          kamu nggak kemana-mana 🔒
+          <strong style={{ color: "var(--stamp-r)" }}>PDF Converter</strong> ·
+          File kamu nggak kemana-mana 🔒
         </p>
       </div>
     </footer>

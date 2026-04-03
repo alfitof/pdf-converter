@@ -1,6 +1,6 @@
 "use client";
 
-import { PDFDocument, rgb } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import { saveAs } from "file-saver";
 import {
   Document,
@@ -9,6 +9,7 @@ import {
   TextRun,
   ImageRun,
   HeadingLevel,
+  AlignmentType,
 } from "docx";
 
 export type ConversionType =
@@ -36,6 +37,8 @@ export interface ConversionMode {
   pastel: string;
   tag: string;
 }
+
+export const APP_NAME = "Kertasin";
 
 export const MODES: ConversionMode[] = [
   {
@@ -106,7 +109,7 @@ export const MODES: ConversionMode[] = [
   },
 ];
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function toArrayBuffer(file: File): Promise<ArrayBuffer> {
   return new Promise((res, rej) => {
@@ -117,44 +120,28 @@ function toArrayBuffer(file: File): Promise<ArrayBuffer> {
   });
 }
 
-function hexToRgb(hex: string) {
-  const r = parseInt(hex.slice(1, 3), 16) / 255;
-  const g = parseInt(hex.slice(3, 5), 16) / 255;
-  const b = parseInt(hex.slice(5, 7), 16) / 255;
-  return rgb(r, g, b);
-}
-
 function canvasToBlob(
   canvas: HTMLCanvasElement,
-  quality = 0.93,
+  quality = 0.95,
 ): Promise<Blob> {
   return new Promise((res) =>
     canvas.toBlob((b) => res(b!), "image/jpeg", quality),
   );
 }
 
-function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-): string[] {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    const test = current ? current + " " + word : word;
-    if (ctx.measureText(test).width > maxWidth && current) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = test;
-    }
+async function getPdfJs() {
+  const lib = await import("pdfjs-dist");
+  if (!lib.GlobalWorkerOptions.workerSrc) {
+    lib.GlobalWorkerOptions.workerSrc = new URL(
+      "pdfjs-dist/build/pdf.worker.mjs",
+      import.meta.url,
+    ).toString();
   }
-  if (current) lines.push(current);
-  return lines;
+  return lib;
 }
 
-// ── 1. JPG/PNG → PDF (real embed) ────────────────────────────────────────────
+// ─── 1. JPG/PNG → PDF ────────────────────────────────────────────────────────
+// Embed gambar as-is ke dalam satu halaman PDF, ukuran halaman = ukuran gambar
 
 async function jpgToPdf(file: File): Promise<ConversionResult> {
   const buf = await toArrayBuffer(file);
@@ -172,20 +159,16 @@ async function jpgToPdf(file: File): Promise<ConversionResult> {
     new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" }),
     out,
   );
-  return {
-    success: true,
-    message: "Gambar berhasil dijadikan PDF! 🎉",
-    fileName: out,
-  };
+  return { success: true, message: "Selesai!", fileName: out };
 }
 
-// ── 2. JPG/PNG → Word (real image embed) ─────────────────────────────────────
+// ─── 2. JPG/PNG → Word ───────────────────────────────────────────────────────
+// Embed gambar ke Word, ukuran proporsional, tidak ada teks tambahan
 
 async function jpgToWord(file: File): Promise<ConversionResult> {
   const buf = await toArrayBuffer(file);
   const ext = /\.png$/i.test(file.name) ? "png" : "jpg";
 
-  // Get natural image dimensions via Image element
   const dims = await new Promise<{ w: number; h: number }>((res) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -196,7 +179,7 @@ async function jpgToWord(file: File): Promise<ConversionResult> {
     img.src = url;
   });
 
-  // Scale to max 500px wide keeping aspect ratio
+  // Skala ke max 500pt lebar (Word default page width ~595pt minus margins ~100pt)
   const maxW = 500;
   const scale = Math.min(1, maxW / dims.w);
   const dW = Math.round(dims.w * scale);
@@ -207,27 +190,11 @@ async function jpgToWord(file: File): Promise<ConversionResult> {
       {
         children: [
           new Paragraph({
-            heading: HeadingLevel.HEADING_1,
-            children: [new TextRun({ text: file.name, bold: true })],
-          }),
-          new Paragraph({ children: [new TextRun({ text: "" })] }),
-          new Paragraph({
             children: [
               new ImageRun({
                 data: new Uint8Array(buf),
                 transformation: { width: dW, height: dH },
                 type: ext as "jpg" | "png",
-              }),
-            ],
-          }),
-          new Paragraph({ children: [new TextRun({ text: "" })] }),
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `Dikonversi oleh FileFunnel  •  ${new Date().toLocaleString("id-ID")}`,
-                italics: true,
-                color: "888888",
-                size: 18,
               }),
             ],
           }),
@@ -238,124 +205,146 @@ async function jpgToWord(file: File): Promise<ConversionResult> {
 
   const out = file.name.replace(/\.(jpe?g|png)$/i, ".docx");
   saveAs(await Packer.toBlob(doc), out);
-  return {
-    success: true,
-    message: "Gambar berhasil dijadikan Word! 📝",
-    fileName: out,
-  };
+  return { success: true, message: "Selesai!", fileName: out };
 }
 
-// ── 3. Word → PDF (real text extraction via mammoth) ─────────────────────────
+// ─── 3. Word → PDF ───────────────────────────────────────────────────────────
+// Ekstrak teks + gambar via mammoth, render ke PDF tanpa tambahan apapun
 
 async function wordToPdf(file: File): Promise<ConversionResult> {
-  let text = "";
-  try {
-    const m = await import("mammoth");
-    const ab = await toArrayBuffer(file);
-    text = (await m.extractRawText({ arrayBuffer: ab })).value;
-  } catch {
-    text = `[Tidak bisa mengekstrak teks dari ${file.name}]`;
+  const ab = await toArrayBuffer(file);
+  const m = await import("mammoth");
+
+  // Extract HTML untuk deteksi struktur (heading, bold, list)
+  const { value: html } = await m.convertToHtml({ arrayBuffer: ab });
+
+  // Parse HTML nodes secara sederhana
+  type Block = { text: string; tag: string };
+  const blocks: Block[] = [];
+  const tagRe = /<(h[1-6]|p|li)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tag = match[1].toLowerCase();
+    const text = match[2].replace(/<[^>]+>/g, "").trim();
+    if (text) blocks.push({ tag, text });
   }
 
-  const pdf = await PDFDocument.create();
+  // Build PDF
+  const { PDFDocument: PDFDoc, rgb, StandardFonts } = await import("pdf-lib");
+  const pdf = await PDFDoc.create();
+  const fontR = await pdf.embedFont(StandardFonts.Helvetica);
+  const fontB = await pdf.embedFont(StandardFonts.HelveticaBold);
+
   const W = 595,
-    H = 842; // A4
-  const marginX = 48,
-    marginTop = 100,
-    marginBottom = 52;
-  const lineH = 17,
-    fontSize = 10.5;
-  const maxW = W - marginX * 2;
+    H = 842;
+  const mX = 56,
+    mY = 56;
+  const maxW = W - mX * 2;
 
-  // Split all text into render-ready lines
-  const rawLines = text.split("\n");
-  const allLines: { text: string; bold: boolean }[] = [];
+  let page = pdf.addPage([W, H]);
+  let curY = H - mY;
 
-  // Use a temporary canvas to measure text width
-  const tmpCanvas = document.createElement("canvas");
-  const tmpCtx = tmpCanvas.getContext("2d")!;
-  tmpCtx.font = `${fontSize}px sans-serif`;
+  function newPage() {
+    page = pdf.addPage([W, H]);
+    curY = H - mY;
+  }
 
-  for (const raw of rawLines) {
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      allLines.push({ text: "", bold: false });
-      continue;
+  function ensureSpace(needed: number) {
+    if (curY - needed < mY) newPage();
+  }
+
+  function drawWrapped(
+    text: string,
+    font: typeof fontR,
+    size: number,
+    color: { red: number; green: number; blue: number },
+    spaceBefore = 0,
+    spaceAfter = 4,
+  ) {
+    curY -= spaceBefore;
+
+    // Word-wrap manually
+    const words = text.split(" ");
+    let line = "";
+    const lines: string[] = [];
+    for (const w of words) {
+      const test = line ? line + " " + w : w;
+      if (font.widthOfTextAtSize(test, size) > maxW && line) {
+        lines.push(line);
+        line = w;
+      } else {
+        line = test;
+      }
     }
-    // Detect heading: short line, no period at end → bold
-    const isBold = trimmed.length < 60 && !trimmed.endsWith(".");
-    // Word-wrap
-    const wrapped = wrapText(tmpCtx, trimmed, maxW);
-    for (const ln of wrapped)
-      allLines.push({ text: ln, bold: isBold && ln === wrapped[0] });
-  }
+    if (line) lines.push(line);
 
-  // Paginate
-  const usableH = H - marginTop - marginBottom;
-  const linesPerPage = Math.floor(usableH / lineH);
-  const pages: { text: string; bold: boolean }[][] = [];
-  for (let i = 0; i < allLines.length; i += linesPerPage) {
-    pages.push(allLines.slice(i, i + linesPerPage));
-  }
-  if (pages.length === 0) pages.push([]);
-
-  for (let pi = 0; pi < pages.length; pi++) {
-    const page = pdf.addPage([W, H]);
-
-    // Header bar
-    page.drawRectangle({
-      x: 0,
-      y: H - 56,
-      width: W,
-      height: 56,
-      color: hexToRgb("#5a9e7a"),
-    });
-    page.drawText("FileFunnel", {
-      x: marginX,
-      y: H - 34,
-      size: 18,
-      color: rgb(1, 1, 1),
-    });
-    page.drawText(
-      file.name.length > 60 ? file.name.slice(0, 57) + "…" : file.name,
-      {
-        x: marginX,
-        y: H - 52,
-        size: 8,
-        color: rgb(0.85, 0.97, 0.9),
-      },
-    );
-
-    // Content
-    const chunk = pages[pi];
-    chunk.forEach((ln, idx) => {
-      if (!ln.text) return;
-      const y = H - marginTop - idx * lineH;
-      page.drawText(ln.text, {
-        x: marginX,
-        y,
-        size: ln.bold ? fontSize + 1 : fontSize,
-        color: ln.bold ? hexToRgb("#2c1a0e") : hexToRgb("#3d2d20"),
+    for (const ln of lines) {
+      ensureSpace(size + spaceAfter + 2);
+      curY -= size;
+      page.drawText(ln, {
+        x: mX,
+        y: curY,
+        size,
+        font,
+        color: rgb(color.red, color.green, color.blue),
       });
-    });
+      curY -= spaceAfter;
+    }
+    curY -= spaceAfter;
+  }
 
-    // Footer
-    page.drawRectangle({
-      x: 0,
-      y: 0,
-      width: W,
-      height: marginBottom - 6,
-      color: hexToRgb("#f7ede0"),
-    });
-    page.drawText(
-      `Halaman ${pi + 1} dari ${pages.length}  •  Dibuat oleh FileFunnel`,
-      {
-        x: marginX,
-        y: 16,
-        size: 8,
-        color: hexToRgb("#b89880"),
-      },
-    );
+  for (const block of blocks) {
+    const isH1 = block.tag === "h1";
+    const isH2 = block.tag === "h2";
+    const isH3 = block.tag === "h3";
+    const isLi = block.tag === "li";
+
+    if (isH1) {
+      drawWrapped(
+        block.text,
+        fontB,
+        18,
+        { red: 0.1, green: 0.1, blue: 0.1 },
+        16,
+        8,
+      );
+    } else if (isH2) {
+      drawWrapped(
+        block.text,
+        fontB,
+        14,
+        { red: 0.15, green: 0.15, blue: 0.15 },
+        12,
+        6,
+      );
+    } else if (isH3) {
+      drawWrapped(
+        block.text,
+        fontB,
+        12,
+        { red: 0.2, green: 0.2, blue: 0.2 },
+        8,
+        4,
+      );
+    } else if (isLi) {
+      drawWrapped(
+        "• " + block.text,
+        fontR,
+        10.5,
+        { red: 0.18, green: 0.18, blue: 0.18 },
+        0,
+        3,
+      );
+    } else {
+      drawWrapped(
+        block.text,
+        fontR,
+        10.5,
+        { red: 0.18, green: 0.18, blue: 0.18 },
+        0,
+        3,
+      );
+    }
   }
 
   const bytes = await pdf.save();
@@ -364,264 +353,234 @@ async function wordToPdf(file: File): Promise<ConversionResult> {
     new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" }),
     out,
   );
-  return {
-    success: true,
-    message: `Word berhasil dijadikan PDF (${pages.length} halaman)! 🎉`,
-    fileName: out,
-  };
+  return { success: true, message: "Selesai!", fileName: out };
 }
 
-// ── 4. Word → JPG (render teks ke canvas, beneran) ───────────────────────────
+// ─── 4. Word → JPG ───────────────────────────────────────────────────────────
+// Render isi dokumen ke canvas, tidak ada tambahan apapun
 
 async function wordToJpg(file: File): Promise<ConversionResult> {
-  let text = "";
-  try {
-    const m = await import("mammoth");
-    const ab = await toArrayBuffer(file);
-    text = (await m.extractRawText({ arrayBuffer: ab })).value;
-  } catch {
-    text = `[Tidak bisa mengekstrak teks dari ${file.name}]`;
+  const ab = await toArrayBuffer(file);
+  const m = await import("mammoth");
+  const { value: html } = await m.convertToHtml({ arrayBuffer: ab });
+
+  type Block = { text: string; tag: string };
+  const blocks: Block[] = [];
+  const tagRe = /<(h[1-6]|p|li)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tag = match[1].toLowerCase();
+    const text = match[2].replace(/<[^>]+>/g, "").trim();
+    if (text) blocks.push({ tag, text });
   }
 
-  const W = 900,
-    paddingX = 52,
-    paddingTop = 100;
-  const lineH = 24,
-    fontSize = 15;
-  const maxW = W - paddingX * 2;
+  const W = 900;
+  const pX = 60;
+  const maxW = W - pX * 2;
 
-  // Measure & wrap all lines
-  const tmpCanvas = document.createElement("canvas");
-  const tmpCtx = tmpCanvas.getContext("2d")!;
-  tmpCtx.font = `${fontSize}px Georgia, serif`;
+  // First pass: measure total height needed
+  const tmp = document.createElement("canvas").getContext("2d")!;
 
-  const rawLines = text.split("\n");
-  const renderLines: { text: string; bold: boolean }[] = [];
-  for (const raw of rawLines) {
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      renderLines.push({ text: "", bold: false });
-      continue;
-    }
-    const isBold = trimmed.length < 70 && !trimmed.endsWith(".");
-    const wrapped = wrapText(tmpCtx, trimmed, maxW);
-    for (const ln of wrapped)
-      renderLines.push({ text: ln, bold: isBold && ln === wrapped[0] });
+  type RLine = {
+    text: string;
+    size: number;
+    bold: boolean;
+    spaceBefore: number;
+  };
+  const renderLines: RLine[] = [];
+
+  for (const block of blocks) {
+    const isH1 = block.tag === "h1";
+    const isH2 = block.tag === "h2";
+    const isH3 = block.tag === "h3";
+    const isLi = block.tag === "li";
+
+    const size = isH1 ? 28 : isH2 ? 22 : isH3 ? 18 : 16;
+    const bold = isH1 || isH2 || isH3;
+    const spaceBefore = isH1 ? 28 : isH2 ? 20 : isH3 ? 14 : 0;
+    const textIn = isLi ? "• " + block.text : block.text;
+
+    tmp.font = `${bold ? "bold " : ""}${size}px Georgia, serif`;
+    const wrapped = wrapLine(tmp, textIn, maxW);
+    wrapped.forEach((ln, i) =>
+      renderLines.push({
+        text: ln,
+        size,
+        bold,
+        spaceBefore: i === 0 ? spaceBefore : 0,
+      }),
+    );
+    renderLines.push({ text: "", size: 6, bold: false, spaceBefore: 0 }); // paragraph gap
   }
 
-  const H = Math.max(600, paddingTop + renderLines.length * lineH + 80);
+  const lineH = (ln: RLine) => ln.size + 8;
+  const totalH = renderLines.reduce(
+    (sum, ln) => sum + ln.spaceBefore + lineH(ln),
+    0,
+  );
+  const H = Math.max(400, totalH + pX * 2);
+
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d")!;
 
-  // Background: warm paper
-  ctx.fillStyle = "#fffdf8";
-  ctx.fillRect(0, 0, W, H);
-  // Ruled lines
-  ctx.strokeStyle = "#e8d5c038";
-  ctx.lineWidth = 1;
-  for (let y = 28; y < H; y += 28) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
-
-  // Header
-  const hGrad = ctx.createLinearGradient(0, 0, W, 0);
-  hGrad.addColorStop(0, "#d65c8a");
-  hGrad.addColorStop(1, "#e07040");
-  ctx.fillStyle = hGrad;
-  ctx.fillRect(0, 0, W, 68);
+  // Clean white background — no decorations
   ctx.fillStyle = "#ffffff";
-  ctx.font = `bold 22px Georgia, serif`;
-  ctx.fillText("FileFunnel", paddingX, 40);
-  ctx.font = `13px Georgia, serif`;
-  const nameDisplay =
-    file.name.length > 70 ? file.name.slice(0, 67) + "…" : file.name;
-  ctx.fillText(nameDisplay, paddingX, 60);
+  ctx.fillRect(0, 0, W, H);
 
-  // Content
-  renderLines.forEach((ln, i) => {
-    const y = paddingTop + i * lineH;
-    if (!ln.text) return;
-    ctx.fillStyle = ln.bold ? "#2c1a0e" : "#4a3728";
-    ctx.font = ln.bold
-      ? `bold ${fontSize + 1}px Georgia, serif`
-      : `${fontSize}px Georgia, serif`;
-    ctx.fillText(ln.text, paddingX, y);
-  });
-
-  // Footer
-  ctx.fillStyle = "#f7ede0";
-  ctx.fillRect(0, H - 40, W, 40);
-  ctx.fillStyle = "#b89880";
-  ctx.font = "12px Georgia, serif";
-  ctx.fillText(
-    `Dibuat oleh FileFunnel  •  ${new Date().toLocaleString("id-ID")}`,
-    paddingX,
-    H - 14,
-  );
+  let curY = pX;
+  for (const ln of renderLines) {
+    curY += ln.spaceBefore;
+    if (!ln.text) {
+      curY += lineH(ln);
+      continue;
+    }
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = `${ln.bold ? "bold " : ""}${ln.size}px Georgia, serif`;
+    ctx.fillText(ln.text, pX, curY + ln.size);
+    curY += lineH(ln);
+  }
 
   const out = file.name.replace(/\.docx?$/i, ".jpg");
   saveAs(await canvasToBlob(canvas), out);
-  return {
-    success: true,
-    message: "Word berhasil dijadikan JPG! 🖼️",
-    fileName: out,
-  };
+  return { success: true, message: "Selesai!", fileName: out };
 }
 
-// ── 5. PDF → JPG (real render via pdf.js) ────────────────────────────────────
+function wrapLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const words = text.split(" ");
+  const lines: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    const next = cur ? cur + " " + w : w;
+    if (ctx.measureText(next).width > maxWidth && cur) {
+      lines.push(cur);
+      cur = w;
+    } else cur = next;
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
+
+// ─── 5. PDF → JPG ────────────────────────────────────────────────────────────
+// Render setiap halaman PDF ke canvas, simpan sebagai JPG
 
 async function pdfToJpg(file: File): Promise<ConversionResult> {
   const buf = await toArrayBuffer(file);
-
-  // Dynamically import pdfjs-dist
-  const pdfjsLib = await import("pdfjs-dist");
-
-  // Set worker — use CDN to avoid bundler issues
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.mjs",
-    import.meta.url,
-  ).toString();
-
-  const pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) })
-    .promise;
-  const totalPages = pdfDoc.numPages;
+  const pdfjs = await getPdfJs();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+  const total = doc.numPages;
   const blobs: Blob[] = [];
 
-  for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-    const page = await pdfDoc.getPage(pageNum);
-    const scale = 2.0; // 2x for crisp output
-    const viewport = page.getViewport({ scale });
-
+  for (let p = 1; p <= total; p++) {
+    const page = await doc.getPage(p);
+    const viewport = page.getViewport({ scale: 2.0 });
     const canvas = document.createElement("canvas");
     canvas.width = viewport.width;
     canvas.height = viewport.height;
     const ctx = canvas.getContext("2d")!;
-
     await page.render({ canvasContext: ctx, canvas, viewport }).promise;
     blobs.push(await canvasToBlob(canvas, 0.95));
   }
 
-  // Single page → save as-is; multiple pages → save each
-  const baseName = file.name.replace(/\.pdf$/i, "");
+  const base = file.name.replace(/\.pdf$/i, "");
   if (blobs.length === 1) {
-    saveAs(blobs[0], `${baseName}.jpg`);
+    saveAs(blobs[0], `${base}.jpg`);
   } else {
     for (let i = 0; i < blobs.length; i++) {
-      saveAs(blobs[i], `${baseName}-halaman-${i + 1}.jpg`);
+      saveAs(blobs[i], `${base}-${i + 1}.jpg`);
     }
   }
 
   return {
     success: true,
-    message: `PDF berhasil dijadikan ${blobs.length} file JPG! 🖼️`,
-    fileName:
-      blobs.length === 1
-        ? `${baseName}.jpg`
-        : `${baseName}-halaman-1.jpg … (${blobs.length} file)`,
+    message: "Selesai!",
+    fileName: blobs.length === 1 ? `${base}.jpg` : `${base}-1.jpg`,
   };
 }
 
-// ── 6. PDF → Word (real text extraction via pdf.js getTextContent) ────────────
+// ─── 6. PDF → Word ───────────────────────────────────────────────────────────
+// Ekstrak teks asli per baris via pdf.js, susun ke Word tanpa dekorasi apapun
 
 async function pdfToWord(file: File): Promise<ConversionResult> {
   const buf = await toArrayBuffer(file);
+  const pdfjs = await getPdfJs();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+  const total = doc.numPages;
 
-  const pdfjsLib = await import("pdfjs-dist");
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.mjs",
-    import.meta.url,
-  ).toString();
+  const children: Paragraph[] = [];
 
-  const pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) })
-    .promise;
-  const totalPages = pdfDoc.numPages;
-  const docChildren: Paragraph[] = [];
-
-  // Title
-  docChildren.push(
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      children: [new TextRun({ text: file.name, bold: true })],
-    }),
-    new Paragraph({ children: [new TextRun({ text: "" })] }),
-  );
-
-  for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-    const page = await pdfDoc.getPage(pageNum);
+  for (let p = 1; p <= total; p++) {
+    const page = await doc.getPage(p);
     const textContent = await page.getTextContent();
 
-    // Group items into lines by approximate Y position
-    const lineMap = new Map<number, string[]>();
+    // Group items by Y position (rounded to 3px grid to merge same-line items)
+    const lineMap = new Map<number, { text: string; fontSize: number }[]>();
     for (const item of textContent.items) {
       if (!("str" in item)) continue;
-      const y =
-        Math.round((item as { transform: number[] }).transform[5] / 5) * 5;
-      if (!lineMap.has(y)) lineMap.set(y, []);
-      lineMap.get(y)!.push((item as { str: string }).str);
+      const it = item as { str: string; transform: number[]; height: number };
+      const str = it.str;
+      if (!str.trim()) continue;
+      const yKey = Math.round(it.transform[5] / 3) * 3;
+      if (!lineMap.has(yKey)) lineMap.set(yKey, []);
+      lineMap.get(yKey)!.push({ text: str, fontSize: it.height || 12 });
     }
 
-    // Sort lines top-to-bottom (Y descending in PDF coords)
+    // Sort top → bottom
     const sortedYs = [...lineMap.keys()].sort((a, b) => b - a);
 
-    // Page heading
-    if (totalPages > 1) {
-      docChildren.push(
+    for (const y of sortedYs) {
+      const items = lineMap.get(y)!;
+      const lineText = items
+        .map((i) => i.text)
+        .join("")
+        .trim();
+      if (!lineText) continue;
+
+      // Detect heading by font size heuristic
+      const avgSize = items.reduce((s, i) => s + i.fontSize, 0) / items.length;
+      const isH1 = avgSize >= 18;
+      const isH2 = avgSize >= 14 && avgSize < 18;
+
+      children.push(
         new Paragraph({
-          heading: HeadingLevel.HEADING_2,
+          heading: isH1
+            ? HeadingLevel.HEADING_1
+            : isH2
+              ? HeadingLevel.HEADING_2
+              : undefined,
           children: [
             new TextRun({
-              text: `— Halaman ${pageNum} —`,
-              color: "888888",
-              italics: true,
+              text: lineText,
+              bold: isH1 || isH2,
+              size: Math.round(avgSize * 2), // docx uses half-points
             }),
           ],
         }),
       );
     }
 
-    for (const y of sortedYs) {
-      const lineText = lineMap.get(y)!.join(" ").trim();
-      if (!lineText) continue;
-      docChildren.push(
+    // Page break between pages (except last)
+    if (p < total) {
+      children.push(
         new Paragraph({
-          children: [new TextRun({ text: lineText, size: 22 })],
+          children: [new TextRun({ text: "", break: 1 })],
         }),
       );
     }
-
-    docChildren.push(new Paragraph({ children: [new TextRun({ text: "" })] }));
   }
 
-  // Footer
-  docChildren.push(
-    new Paragraph({
-      children: [
-        new TextRun({
-          text: `Dikonversi oleh FileFunnel  •  ${new Date().toLocaleString("id-ID")}  •  ${totalPages} halaman`,
-          italics: true,
-          color: "888888",
-          size: 18,
-        }),
-      ],
-    }),
-  );
-
-  const doc = new Document({ sections: [{ children: docChildren }] });
+  const wordDoc = new Document({ sections: [{ children }] });
   const out = file.name.replace(/\.pdf$/i, ".docx");
-  saveAs(await Packer.toBlob(doc), out);
-  return {
-    success: true,
-    message: `PDF berhasil dijadikan Word (${totalPages} halaman)! 📝`,
-    fileName: out,
-  };
+  saveAs(await Packer.toBlob(wordDoc), out);
+  return { success: true, message: "Selesai!", fileName: out };
 }
 
-// ── Dispatcher ────────────────────────────────────────────────────────────────
+// ─── Dispatcher ───────────────────────────────────────────────────────────────
 
 export async function convertFile(
   file: File,
@@ -648,7 +607,7 @@ export async function convertFile(
     console.error(e);
     return {
       success: false,
-      message: `Error: ${e instanceof Error ? e.message : "Unknown error"}`,
+      message: e instanceof Error ? e.message : "Ada yang error, coba lagi.",
     };
   }
 }

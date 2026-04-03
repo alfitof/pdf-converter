@@ -68,7 +68,7 @@ export default function Header() {
               textAlign: "center",
             }}
           >
-            File<span style={{ color: "var(--stamp-r)" }}>Funnel</span>
+            PDF<span style={{ color: "var(--stamp-r)" }}>Converter</span>
           </h1>
 
           {/* Hand-drawn underline */}

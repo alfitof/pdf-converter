@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FileFunnel — Konversi File itu Gampang 🕹️",
+  title: "PDF Converter — Konversi File itu Gampang 🕹️",
   description: "PDF ↔ JPG ↔ Word — gratis, privat, langsung di browser.",
 };
 
